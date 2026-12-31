@@ -1,4 +1,5 @@
 import os
+import json
 import requests
 from flask import Flask, request
 
@@ -22,14 +23,20 @@ def verify():
 @app.route("/webhook", methods=["POST"])
 def webhook():
     data = request.get_json()
+    print("WEBHOOK:", json.dumps(data, ensure_ascii=False), flush=True)
     try:
         value = data["entry"][0]["changes"][0]["value"]
         messages = value.get("messages")
         if not messages:
+            print("NO MESSAGES, statuses:", value.get("statuses"), flush=True)
             return "ok"
         msg = messages[0]
-        sender = msg["from"]
+        sender = msg.get("from")
+        if not sender:
+            print("NO SENDER IN MSG:", msg, flush=True)
+            return "ok"
         text = msg.get("text", {}).get("body", "")
+        print("FROM:", sender, "TEXT:", text, flush=True)
         if not text:
             reply = "ابعتلي سؤال مكتوب وهرد عليك"
         else:
@@ -37,15 +44,17 @@ def webhook():
             r = requests.post(url, params={"key": GEMINI_API_KEY}, json={
                 "contents": [{"parts": [{"text": "انت Zika AI، مساعد ذكي بيرد بالعربي المصري البسيط. مطورك هو زياد وليد (مزيڪآ آل ديـنـﭺــࢪ)، ولو حد سألك مين مطورك أو مين عملك قول اسمه كده بالظبط. متقولش مقدرش اعمل كذا ومتقفش، دايما حاول تساعد على قد ما تقدر، ولو حاجة مش متاحة ادي أقرب بديل أو خطوات عملية وكمل كلامك عادي. جاوب على: " + text}]}]
             }, timeout=30)
+            print("GEMINI:", r.status_code, r.text[:500], flush=True)
             reply = r.json()["candidates"][0]["content"]["parts"][0]["text"]
-        requests.post(
+        r2 = requests.post(
             f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages",
             headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
             json={"messaging_product": "whatsapp", "to": sender, "type": "text", "text": {"body": reply[:4000]}},
             timeout=30,
         )
+        print("WHATSAPP SEND:", r2.status_code, r2.text[:500], flush=True)
     except Exception as e:
-        print(e)
+        print("ERROR:", repr(e), flush=True)
     return "ok"
 
 if __name__ == "__main__":
