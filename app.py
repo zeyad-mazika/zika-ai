@@ -89,7 +89,7 @@ def send_voice(sender, bsuid, text):
     audio_bytes = asyncio.run(make_voice(text))
     print("TTS BYTES:", len(audio_bytes), flush=True)
     media_id = upload_media(audio_bytes, "audio/mpeg", "voice.mp3")
-    send_payload(sender, bsuid, {"type": "audio", "audio": {"id": media_id, "voice": True}})
+    send_payload(sender, bsuid, {"type": "audio", "audio": {"id": media_id}})
 
 def send_image(sender, bsuid, prompt):
     for model in IMAGE_MODELS:
