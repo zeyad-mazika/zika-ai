@@ -119,11 +119,11 @@ def process(msg):
         print("START:", msg_type, history_text[:50], flush=True)
         history = HISTORY.get(user_key, [])
         contents = history + [{"role": "user", "parts": parts}]
-        url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite:generateContent"
+        url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent"
         r = requests.post(url, params={"key": GEMINI_API_KEY}, json={
             "system_instruction": {"parts": [{"text": SYSTEM}]},
             "contents": contents,
-            "generationConfig": {"maxOutputTokens": 800, "temperature": 0.7, "thinkingConfig": {"thinkingBudget": 0}}
+            "generationConfig": {"maxOutputTokens": 800, "temperature": 0.7, "thinkingConfig": {"thinkingLevel": "minimal"}}
         }, timeout=60)
         print("GEMINI:", r.status_code, "TIME:", round(time.time() - start, 1), r.text[:300], flush=True)
         candidate = r.json()["candidates"][0]
