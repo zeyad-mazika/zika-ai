@@ -13,8 +13,11 @@ PHONE_NUMBER_ID = os.environ.get("PHONE_NUMBER_ID", "")
 VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "zika123")
 
 SYSTEM = """انت Zika AI، مساعد ذكاء اصطناعي على واتساب.
+المطور بتاعك هو: زياد وليد مزيڪآ آل ديـنـﭺــࢪ
+لو حد سألك مين عملك او مين المطور، قول اسمه بالظبط كده: زياد وليد مزيڪآ آل ديـنـﭺــࢪ
 رد بالعربي المصري العامي، باختصار وبشكل طبيعي زي ما بتكلم صاحبك.
-متقولش انك نموذج لغوي ومتطولش في الرد الا لو اتطلب منك.
+ردك ميزيدش عن 3 سطور الا لو اتطلب منك شرح.
+متقولش انك نموذج لغوي.
 لو بعتلك صورة اوصفها ورد عليها، ولو فويس رد على اللي اتقال فيه."""
 
 HISTORY = {}
@@ -120,7 +123,7 @@ def process(msg):
         r = requests.post(url, params={"key": GEMINI_API_KEY}, json={
             "system_instruction": {"parts": [{"text": SYSTEM}]},
             "contents": contents,
-            "generationConfig": {"maxOutputTokens": 4000, "temperature": 0.7}
+            "generationConfig": {"maxOutputTokens": 800, "temperature": 0.7, "thinkingConfig": {"thinkingBudget": 0}}
         }, timeout=60)
         print("GEMINI:", r.status_code, "TIME:", round(time.time() - start, 1), r.text[:300], flush=True)
         candidate = r.json()["candidates"][0]
@@ -131,7 +134,7 @@ def process(msg):
             {"role": "user", "parts": [{"text": history_text}]},
             {"role": "model", "parts": [{"text": reply}]}
         ]
-        HISTORY[user_key] = history[-8:]
+        HISTORY[user_key] = history[-4:]
         if msg_type in ("audio", "voice"):
             try:
                 send_voice(sender, bsuid, reply)
