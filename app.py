@@ -41,7 +41,7 @@ def webhook():
         if not text:
             reply = "ابعتلي سؤال مكتوب وهرد عليك"
         else:
-            url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+            url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
             r = requests.post(url, params={"key": GEMINI_API_KEY}, json={
                 "contents": [{"parts": [{"text": "انت Zika AI، مساعد ذكي بيرد بالعربي المصري البسيط. مطورك هو زياد وليد (مزيڪآ آل ديـنـﭺــࢪ)، ولو حد سألك مين مطورك أو مين عملك قول اسمه كده بالظبط. متقولش مقدرش اعمل كذا ومتقفش، دايما حاول تساعد على قد ما تقدر، ولو حاجة مش متاحة ادي أقرب بديل أو خطوات عملية وكمل كلامك عادي. جاوب على: " + text}]}]
             }, timeout=30)
