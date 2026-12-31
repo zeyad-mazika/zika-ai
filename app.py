@@ -14,7 +14,6 @@ PHONE_NUMBER_ID = os.environ.get("PHONE_NUMBER_ID")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 
 HISTORY = {}
-SESSION = requests.Session()
 
 SYSTEM = "انت Zika AI، مساعد ذكي بيرد بالعربي المصري البسيط. مطورك هو زياد وليد (مزيڪآ آل ديـنـﭺــࢪ)، ولو حد سألك مين مطورك أو مين عملك قول اسمه كده بالظبط. متقولش مقدرش اعمل كذا ومتقفش، دايما حاول تساعد على قد ما تقدر، ولو حاجة مش متاحة ادي أقرب بديل أو خطوات عملية وكمل كلامك عادي. افتكر كلام المحادثة اللي فات ورد على أساسه. خلي ردك واضح ومختصر على قد السؤال، ومتطولش من غير لازمة."
 
@@ -30,9 +29,9 @@ def verify():
 
 def download_media(media_id):
     headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}"}
-    r = SESSION.get(f"https://graph.facebook.com/v23.0/{media_id}", headers=headers, timeout=30)
+    r = requests.get(f"https://graph.facebook.com/v23.0/{media_id}", headers=headers, timeout=30)
     info = r.json()
-    r2 = SESSION.get(info["url"], headers=headers, timeout=60)
+    r2 = requests.get(info["url"], headers=headers, timeout=60)
     return base64.b64encode(r2.content).decode(), info.get("mime_type", "application/octet-stream")
 
 def send_text(sender, bsuid, body):
@@ -53,39 +52,21 @@ def send_text(sender, bsuid, body):
             payload["to"] = sender
         else:
             payload["recipient"] = bsuid
-        r2 = SESSION.post(
+        r2 = requests.post(
             f"https://graph.facebook.com/v23.0/{PHONE_NUMBER_ID}/messages",
             headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
             json=payload,
             timeout=30,
         )
-        print("WHATSAPP SEND:", r2.status_code, flush=True)
-
-def mark_typing(message_id):
-    try:
-        SESSION.post(
-            f"https://graph.facebook.com/v23.0/{PHONE_NUMBER_ID}/messages",
-            headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
-            json={
-                "messaging_product": "whatsapp",
-                "status": "read",
-                "message_id": message_id,
-                "typing_indicator": {"type": "text"}
-            },
-            timeout=5,
-        )
-    except Exception:
-        pass
+        print("WHATSAPP SEND:", r2.status_code, r2.text[:300], flush=True)
 
 def process(msg):
     start = time.time()
+    sender = msg.get("from")
+    bsuid = msg.get("from_user_id")
     try:
-        sender = msg.get("from")
-        bsuid = msg.get("from_user_id")
         if not sender and not bsuid:
             return
-        # علامة بيكتب على جنب، من غير ما تعطل الرد
-        threading.Thread(target=mark_typing, args=(msg.get("id"),), daemon=True).start()
         user_key = sender or bsuid
         msg_type = msg.get("type", "text")
         parts = []
@@ -113,11 +94,12 @@ def process(msg):
             parts.append({"text": "المستخدم بعت حاجة مش مفهومة، اطلب منه يبعتها كتابة أو صورة أو فويس"})
             history_text = f"[{msg_type}]"
 
+        print("START:", msg_type, history_text[:50], flush=True)
         history = HISTORY.get(user_key, [])
         contents = history + [{"role": "user", "parts": parts}]
 
         url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
-        r = SESSION.post(url, params={"key": GEMINI_API_KEY}, json={
+        r = requests.post(url, params={"key": GEMINI_API_KEY}, json={
             "system_instruction": {"parts": [{"text": SYSTEM}]},
             "contents": contents,
             "generationConfig": {
@@ -125,8 +107,8 @@ def process(msg):
                 "temperature": 0.7,
                 "thinkingConfig": {"thinkingBudget": 0}
             }
-        }, timeout=60)
-        print("GEMINI:", r.status_code, "TIME:", round(time.time() - start, 1), flush=True)
+        }, timeout=45)
+        print("GEMINI:", r.status_code, "TIME:", round(time.time() - start, 1), r.text[:300], flush=True)
         candidate = r.json()["candidates"][0]
         reply = "".join(p.get("text", "") for p in candidate["content"]["parts"]).strip()
         if not reply:
@@ -142,6 +124,10 @@ def process(msg):
         print("TOTAL TIME:", round(time.time() - start, 1), flush=True)
     except Exception as e:
         print("ERROR:", repr(e), flush=True)
+        try:
+            send_text(sender, bsuid, "معلش، حصلت مشكلة عندي، ابعت تاني")
+        except Exception:
+            pass
 
 @app.route("/webhook", methods=["POST"])
 def webhook():
