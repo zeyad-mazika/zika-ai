@@ -1,10 +1,11 @@
 import os
+import io
 import time
+import wave
 import base64
-import asyncio
 import threading
+import subprocess
 import requests
-import edge_tts
 from flask import Flask, request
 
 app = Flask(__name__)
@@ -77,18 +78,50 @@ def download_media(media_id):
     r2 = requests.get(info["url"], headers={"Authorization": "Bearer " + WHATSAPP_TOKEN}, timeout=60)
     return base64.b64encode(r2.content).decode(), mime
 
-async def make_voice(text):
-    communicate = edge_tts.Communicate(text[:1000], "ar-EG-ShakirNeural")
-    audio = b""
-    async for chunk in communicate.stream():
-        if chunk["type"] == "audio":
-            audio += chunk["data"]
-    return audio
+def pcm_to_wav(pcm_bytes, rate=24000):
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(rate)
+        wf.writeframes(pcm_bytes)
+    return buf.getvalue()
+
+def wav_to_ogg(wav_bytes):
+    p = subprocess.run(
+        ["ffmpeg", "-y", "-i", "pipe:0", "-c:a", "libopus", "-b:a", "32k", "-f", "ogg", "pipe:1"],
+        input=wav_bytes, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+    print("FFMPEG:", p.returncode, p.stderr.decode()[-300:], flush=True)
+    if p.returncode != 0 or not p.stdout:
+        raise Exception("ffmpeg failed")
+    return p.stdout
 
 def send_voice(sender, bsuid, text):
-    audio_bytes = asyncio.run(make_voice(text))
-    print("TTS BYTES:", len(audio_bytes), flush=True)
-    media_id = upload_media(audio_bytes, "audio/mpeg", "voice.mp3")
+    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent"
+    r = requests.post(url, params={"key": GEMINI_API_KEY}, json={
+        "contents": [{"parts": [{"text": "قول النص ده بالعربي المصري زي ما هو بالظبط: " + text[:1000]}]}],
+        "generationConfig": {"responseModalities": ["AUDIO"],
+            "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Puck"}}}}
+    }, timeout=60)
+    print("TTS:", r.status_code, r.text[:200], flush=True)
+    part = r.json()["candidates"][0]["content"]["parts"][0]
+    inline = part.get("inlineData") or part.get("inline_data")
+    audio_bytes = base64.b64decode(inline["data"])
+    mime = inline.get("mimeType") or inline.get("mime_type") or ""
+    print("TTS MIME:", mime, flush=True)
+    if "mpeg" in mime or "ogg" in mime:
+        ogg_bytes, out_mime, name = audio_bytes, mime.split(";")[0], "voice.ogg"
+    else:
+        if "wav" not in mime:
+            rate = 24000
+            if "rate=" in mime:
+                try:
+                    rate = int(mime.split("rate=")[1].split(";")[0])
+                except Exception:
+                    pass
+            audio_bytes = pcm_to_wav(audio_bytes, rate)
+        ogg_bytes, out_mime, name = wav_to_ogg(audio_bytes), "audio/ogg", "voice.ogg"
+    media_id = upload_media(ogg_bytes, out_mime, name)
     send_payload(sender, bsuid, {"type": "audio", "audio": {"id": media_id, "voice": True}})
 
 def send_image(sender, bsuid, prompt):
