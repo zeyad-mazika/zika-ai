@@ -1,6 +1,7 @@
 import os
 import json
 import base64
+import threading
 import requests
 from flask import Flask, request
 
@@ -13,7 +14,7 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 
 HISTORY = {}
 
-SYSTEM = "انت Zika AI، مساعد ذكي بيرد بالعربي المصري البسيط. مطورك هو زياد وليد (مزيڪآ آل ديـنـﭺــࢪ)، ولو حد سألك مين مطورك أو مين عملك قول اسمه كده بالظبط. متقولش مقدرش اعمل كذا ومتقفش، دايما حاول تساعد على قد ما تقدر، ولو حاجة مش متاحة ادي أقرب بديل أو خطوات عملية وكمل كلامك عادي. افتكر كلام المحادثة اللي فات ورد على أساسه."
+SYSTEM = "انت Zika AI، مساعد ذكي بيرد بالعربي المصري البسيط. مطورك هو زياد وليد (مزيڪآ آل ديـنـﭺــࢪ)، ولو حد سألك مين مطورك أو مين عملك قول اسمه كده بالظبط. متقولش مقدرش اعمل كذا ومتقفش، دايما حاول تساعد على قد ما تقدر، ولو حاجة مش متاحة ادي أقرب بديل أو خطوات عملية وكمل كلامك عادي. افتكر كلام المحادثة اللي فات ورد على أساسه. خلي ردك واضح ومختصر على قد السؤال، ومتطولش من غير لازمة."
 
 @app.route("/", methods=["GET"])
 def home():
@@ -28,28 +29,61 @@ def verify():
 def download_media(media_id):
     headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}"}
     r = requests.get(f"https://graph.facebook.com/v23.0/{media_id}", headers=headers, timeout=30)
-    print("MEDIA INFO:", r.status_code, r.text[:300], flush=True)
     info = r.json()
     r2 = requests.get(info["url"], headers=headers, timeout=60)
-    print("MEDIA DOWNLOAD:", r2.status_code, len(r2.content), flush=True)
     return base64.b64encode(r2.content).decode(), info.get("mime_type", "application/octet-stream")
 
-@app.route("/webhook", methods=["POST"])
-def webhook():
-    data = request.get_json()
-    print("WEBHOOK:", json.dumps(data, ensure_ascii=False), flush=True)
+def send_text(sender, bsuid, body):
+    # تقسيم الرد الطويل على كذا رسالة بدل ما يتقص
+    chunks = []
+    while len(body) > 3500:
+        cut = body.rfind("\n", 0, 3500)
+        if cut < 1000:
+            cut = body.rfind(" ", 0, 3500)
+        if cut < 1000:
+            cut = 3500
+        chunks.append(body[:cut].strip())
+        body = body[cut:].strip()
+    if body:
+        chunks.append(body)
+    for chunk in chunks:
+        payload = {"messaging_product": "whatsapp", "type": "text", "text": {"body": chunk}}
+        if sender:
+            payload["to"] = sender
+        else:
+            payload["recipient"] = bsuid
+        r2 = requests.post(
+            f"https://graph.facebook.com/v23.0/{PHONE_NUMBER_ID}/messages",
+            headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
+            json=payload,
+            timeout=30,
+        )
+        print("WHATSAPP SEND:", r2.status_code, r2.text[:300], flush=True)
+
+def mark_typing(message_id):
     try:
-        value = data["entry"][0]["changes"][0]["value"]
-        messages = value.get("messages")
-        if not messages:
-            print("NO MESSAGES, statuses:", value.get("statuses"), flush=True)
-            return "ok"
-        msg = messages[0]
+        requests.post(
+            f"https://graph.facebook.com/v23.0/{PHONE_NUMBER_ID}/messages",
+            headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
+            json={
+                "messaging_product": "whatsapp",
+                "status": "read",
+                "message_id": message_id,
+                "typing_indicator": {"type": "text"}
+            },
+            timeout=10,
+        )
+    except Exception as e:
+        print("TYPING ERROR:", repr(e), flush=True)
+
+def process(msg):
+    try:
         sender = msg.get("from")
         bsuid = msg.get("from_user_id")
         if not sender and not bsuid:
             print("NO SENDER IN MSG:", msg, flush=True)
-            return "ok"
+            return
+        mark_typing(msg.get("id"))
         user_key = sender or bsuid
         msg_type = msg.get("type", "text")
         parts = []
@@ -78,14 +112,14 @@ def webhook():
             history_text = f"[{msg_type}]"
 
         print("FROM:", sender, "BSUID:", bsuid, "TYPE:", msg_type, flush=True)
-
         history = HISTORY.get(user_key, [])
         contents = history + [{"role": "user", "parts": parts}]
 
         url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
         r = requests.post(url, params={"key": GEMINI_API_KEY}, json={
             "system_instruction": {"parts": [{"text": SYSTEM}]},
-            "contents": contents
+            "contents": contents,
+            "generationConfig": {"maxOutputTokens": 1500, "temperature": 0.7}
         }, timeout=60)
         print("GEMINI:", r.status_code, r.text[:500], flush=True)
         reply = r.json()["candidates"][0]["content"]["parts"][0]["text"]
@@ -94,20 +128,24 @@ def webhook():
             {"role": "user", "parts": [{"text": history_text}]},
             {"role": "model", "parts": [{"text": reply}]}
         ]
-        HISTORY[user_key] = history[-20:]
+        HISTORY[user_key] = history[-12:]
 
-        payload = {"messaging_product": "whatsapp", "type": "text", "text": {"body": reply[:4000]}}
-        if sender:
-            payload["to"] = sender
-        else:
-            payload["recipient"] = bsuid
-        r2 = requests.post(
-            f"https://graph.facebook.com/v23.0/{PHONE_NUMBER_ID}/messages",
-            headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
-            json=payload,
-            timeout=30,
-        )
-        print("WHATSAPP SEND:", r2.status_code, r2.text[:500], flush=True)
+        send_text(sender, bsuid, reply)
+    except Exception as e:
+        print("ERROR:", repr(e), flush=True)
+
+@app.route("/webhook", methods=["POST"])
+def webhook():
+    data = request.get_json()
+    print("WEBHOOK:", json.dumps(data, ensure_ascii=False), flush=True)
+    try:
+        value = data["entry"][0]["changes"][0]["value"]
+        messages = value.get("messages")
+        if not messages:
+            print("NO MESSAGES, statuses:", value.get("statuses"), flush=True)
+            return "ok"
+        # نشغل المعالجة في الخلفية ونرد على واتساب فوراً عشان ميهنجش ولا يكرر الرسالة
+        threading.Thread(target=process, args=(messages[0],), daemon=True).start()
     except Exception as e:
         print("ERROR:", repr(e), flush=True)
     return "ok"
