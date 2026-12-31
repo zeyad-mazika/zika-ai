@@ -123,7 +123,7 @@ def process(msg):
         r = requests.post(url, params={"key": GEMINI_API_KEY}, json={
             "system_instruction": {"parts": [{"text": SYSTEM}]},
             "contents": contents,
-            "generationConfig": {"maxOutputTokens": 800, "temperature": 0.7, "thinkingConfig": {"thinkingLevel": "minimal"}}
+            "generationConfig": {"maxOutputTokens": 800, "temperature": 0.7, "thinkingConfig": {"thinkingLevel": "low"}}
         }, timeout=60)
         print("GEMINI:", r.status_code, "TIME:", round(time.time() - start, 1), r.text[:300], flush=True)
         candidate = r.json()["candidates"][0]
