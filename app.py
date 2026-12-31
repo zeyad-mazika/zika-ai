@@ -1,5 +1,7 @@
 import os
+import io
 import time
+import wave
 import base64
 import threading
 import requests
@@ -15,6 +17,7 @@ VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "zika123")
 SYSTEM = """انت Zika AI، مساعد ذكاء اصطناعي على واتساب.
 المطور بتاعك هو: زياد وليد مزيڪآ آل ديـنـﭺــࢪ
 لو حد سألك مين عملك او مين المطور، قول اسمه بالظبط كده: زياد وليد مزيڪآ آل ديـنـﭺــࢪ
+انت تقدر تبعت فويس وتقدر تبعت صور وتقدر تفهم الصور والفويس، متقولش ابدا انك مبتعرفش.
 رد بالعربي المصري العامي، باختصار وبشكل طبيعي زي ما بتكلم صاحبك.
 ردك ميزيدش عن 3 سطور الا لو اتطلب منك شرح.
 متقولش انك نموذج لغوي.
@@ -90,6 +93,15 @@ def download_media(media_id):
     r2 = requests.get(url, headers={"Authorization": "Bearer " + WHATSAPP_TOKEN}, timeout=60)
     return base64.b64encode(r2.content).decode(), mime
 
+def pcm_to_wav(pcm_bytes, rate=24000):
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(rate)
+        wf.writeframes(pcm_bytes)
+    return buf.getvalue()
+
 def send_voice(sender, bsuid, text):
     url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent"
     r = requests.post(url, params={"key": GEMINI_API_KEY}, json={
@@ -103,8 +115,16 @@ def send_voice(sender, bsuid, text):
     part = r.json()["candidates"][0]["content"]["parts"][0]
     inline = part.get("inlineData") or part.get("inline_data")
     audio_bytes = base64.b64decode(inline["data"])
-    mime = inline.get("mimeType") or inline.get("mime_type") or "audio/wav"
+    mime = inline.get("mimeType") or inline.get("mime_type") or ""
+    print("TTS MIME:", mime, flush=True)
     if "wav" not in mime and "mpeg" not in mime and "ogg" not in mime:
+        rate = 24000
+        if "rate=" in mime:
+            try:
+                rate = int(mime.split("rate=")[1].split(";")[0])
+            except Exception:
+                pass
+        audio_bytes = pcm_to_wav(audio_bytes, rate)
         mime = "audio/wav"
     media_id = upload_media(audio_bytes, mime, "voice.wav")
     send_payload(sender, bsuid, {"type": "audio", "audio": {"id": media_id, "voice": True}})
@@ -135,7 +155,7 @@ def wants_image(text):
     return any(w in text for w in words)
 
 def wants_voice(text):
-    words = ["اتكلم فويس", "رد فويس", "ابعت فويس", "كلمني فويس", "بصوتك"]
+    words = ["اتكلم فويس", "رد فويس", "ابعت فويس", "كلمني فويس", "بصوتك", "فويس"]
     return any(w in text for w in words)
 
 def process(msg):
