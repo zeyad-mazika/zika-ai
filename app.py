@@ -119,7 +119,7 @@ def process(msg):
         print("START:", msg_type, history_text[:50], flush=True)
         history = HISTORY.get(user_key, [])
         contents = history + [{"role": "user", "parts": parts}]
-        url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent"
+        url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent"
         r = requests.post(url, params={"key": GEMINI_API_KEY}, json={
             "system_instruction": {"parts": [{"text": SYSTEM}]},
             "contents": contents,
