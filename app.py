@@ -34,7 +34,6 @@ def download_media(media_id):
     return base64.b64encode(r2.content).decode(), info.get("mime_type", "application/octet-stream")
 
 def send_text(sender, bsuid, body):
-    # تقسيم الرد الطويل على كذا رسالة بدل ما يتقص
     chunks = []
     while len(body) > 3500:
         cut = body.rfind("\n", 0, 3500)
@@ -119,10 +118,19 @@ def process(msg):
         r = requests.post(url, params={"key": GEMINI_API_KEY}, json={
             "system_instruction": {"parts": [{"text": SYSTEM}]},
             "contents": contents,
-            "generationConfig": {"maxOutputTokens": 1500, "temperature": 0.7}
+            "generationConfig": {
+                "maxOutputTokens": 4000,
+                "temperature": 0.7,
+                "thinkingConfig": {"thinkingBudget": 0}
+            }
         }, timeout=60)
-        print("GEMINI:", r.status_code, r.text[:500], flush=True)
-        reply = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+        print("GEMINI:", r.status_code, r.text[:800], flush=True)
+        candidate = r.json()["candidates"][0]
+        print("FINISH:", candidate.get("finishReason"), flush=True)
+        # نجمع كل حتت الرد، مش أول حتة بس
+        reply = "".join(p.get("text", "") for p in candidate["content"]["parts"]).strip()
+        if not reply:
+            reply = "معلش، الرد وقع مني، ابعت تاني"
 
         history = history + [
             {"role": "user", "parts": [{"text": history_text}]},
@@ -144,7 +152,6 @@ def webhook():
         if not messages:
             print("NO MESSAGES, statuses:", value.get("statuses"), flush=True)
             return "ok"
-        # نشغل المعالجة في الخلفية ونرد على واتساب فوراً عشان ميهنجش ولا يكرر الرسالة
         threading.Thread(target=process, args=(messages[0],), daemon=True).start()
     except Exception as e:
         print("ERROR:", repr(e), flush=True)
