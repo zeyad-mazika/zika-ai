@@ -22,6 +22,29 @@ SYSTEM = """انت Zika AI، مساعد ذكاء اصطناعي على واتس�
 
 HISTORY = {}
 
+MODELS = [
+    ("gemini-3.8-flash", "low"),
+    ("gemini-helium", "minimal"),
+]
+
+IMAGE_MODELS = ["gemini-3.1-flash-image", "gemini-2.5-flash-image"]
+
+def ask_gemini(contents):
+    for model, level in MODELS:
+        url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent"
+        r = requests.post(url, params={"key": GEMINI_API_KEY}, json={
+            "system_instruction": {"parts": [{"text": SYSTEM}]},
+            "contents": contents,
+            "generationConfig": {"maxOutputTokens": 800, "temperature": 0.7, "thinkingConfig": {"thinkingLevel": level}}
+        }, timeout=60)
+        print("GEMINI:", model, r.status_code, r.text[:200], flush=True)
+        if r.status_code == 200:
+            candidate = r.json()["candidates"][0]
+            reply = "".join(p.get("text", "") for p in candidate["content"]["parts"]).strip()
+            if reply:
+                return reply
+    return ""
+
 def send_payload(sender, bsuid, payload):
     body = {"messaging_product": "whatsapp", "recipient_type": "individual"}
     if sender:
@@ -42,6 +65,17 @@ def send_text(sender, bsuid, text):
     for i in range(0, len(text), 4000):
         chunk = text[i:i + 4000]
         send_payload(sender, bsuid, {"type": "text", "text": {"body": chunk}})
+
+def upload_media(data_bytes, mime, filename):
+    up = requests.post(
+        "https://graph.facebook.com/v23.0/" + PHONE_NUMBER_ID + "/media",
+        headers={"Authorization": "Bearer " + WHATSAPP_TOKEN},
+        data={"messaging_product": "whatsapp", "type": mime},
+        files={"file": (filename, data_bytes, mime)},
+        timeout=60,
+    )
+    print("MEDIA UPLOAD:", up.status_code, up.text[:300], flush=True)
+    return up.json()["id"]
 
 def download_media(media_id):
     r = requests.get(
@@ -72,16 +106,37 @@ def send_voice(sender, bsuid, text):
     mime = inline.get("mimeType") or inline.get("mime_type") or "audio/wav"
     if "wav" not in mime and "mpeg" not in mime and "ogg" not in mime:
         mime = "audio/wav"
-    up = requests.post(
-        "https://graph.facebook.com/v23.0/" + PHONE_NUMBER_ID + "/media",
-        headers={"Authorization": "Bearer " + WHATSAPP_TOKEN},
-        data={"messaging_product": "whatsapp", "type": mime},
-        files={"file": ("voice.wav", audio_bytes, mime)},
-        timeout=60,
-    )
-    print("MEDIA UPLOAD:", up.status_code, up.text[:300], flush=True)
-    media_id = up.json()["id"]
+    media_id = upload_media(audio_bytes, mime, "voice.wav")
     send_payload(sender, bsuid, {"type": "audio", "audio": {"id": media_id, "voice": True}})
+
+def send_image(sender, bsuid, prompt):
+    for model in IMAGE_MODELS:
+        url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent"
+        r = requests.post(url, params={"key": GEMINI_API_KEY}, json={
+            "contents": [{"parts": [{"text": prompt}]}],
+            "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]}
+        }, timeout=120)
+        print("IMAGE:", model, r.status_code, r.text[:200], flush=True)
+        if r.status_code != 200:
+            continue
+        parts = r.json()["candidates"][0]["content"]["parts"]
+        for part in parts:
+            inline = part.get("inlineData") or part.get("inline_data")
+            if inline and inline.get("data"):
+                img_bytes = base64.b64decode(inline["data"])
+                mime = inline.get("mimeType") or inline.get("mime_type") or "image/png"
+                media_id = upload_media(img_bytes, mime, "image.png")
+                send_payload(sender, bsuid, {"type": "image", "image": {"id": media_id}})
+                return True
+    return False
+
+def wants_image(text):
+    words = ["ارسم", "اعمل صورة", "اعملي صورة", "ابعت صورة", "ابعتلي صورة", "صورة ل", "صوره ل", "ولد صورة", "تخيل صورة"]
+    return any(w in text for w in words)
+
+def wants_voice(text):
+    words = ["اتكلم فويس", "رد فويس", "ابعت فويس", "كلمني فويس", "بصوتك"]
+    return any(w in text for w in words)
 
 def process(msg):
     start = time.time()
@@ -94,6 +149,7 @@ def process(msg):
         msg_type = msg.get("type", "text")
         parts = []
         history_text = ""
+        text = ""
         if msg_type == "text":
             text = msg.get("text", {}).get("body", "")
             parts.append({"text": text})
@@ -117,17 +173,15 @@ def process(msg):
             parts.append({"text": "المستخدم بعت حاجة مش مفهومة، اطلب منه يبعتها كتابة أو صورة أو فويس"})
             history_text = "[" + msg_type + "]"
         print("START:", msg_type, history_text[:50], flush=True)
+        if msg_type == "text" and wants_image(text):
+            ok = send_image(sender, bsuid, text)
+            if not ok:
+                send_text(sender, bsuid, "معلش، معرفتش اعمل الصورة دلوقتي، جرب تاني")
+            print("TOTAL TIME:", round(time.time() - start, 1), flush=True)
+            return
         history = HISTORY.get(user_key, [])
         contents = history + [{"role": "user", "parts": parts}]
-        url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent"
-        r = requests.post(url, params={"key": GEMINI_API_KEY}, json={
-            "system_instruction": {"parts": [{"text": SYSTEM}]},
-            "contents": contents,
-            "generationConfig": {"maxOutputTokens": 800, "temperature": 0.7, "thinkingConfig": {"thinkingLevel": "low"}}
-        }, timeout=60)
-        print("GEMINI:", r.status_code, "TIME:", round(time.time() - start, 1), r.text[:300], flush=True)
-        candidate = r.json()["candidates"][0]
-        reply = "".join(p.get("text", "") for p in candidate["content"]["parts"]).strip()
+        reply = ask_gemini(contents)
         if not reply:
             reply = "معلش، الرد وقع مني، ابعت تاني"
         history = history + [
@@ -135,7 +189,7 @@ def process(msg):
             {"role": "model", "parts": [{"text": reply}]}
         ]
         HISTORY[user_key] = history[-4:]
-        if msg_type in ("audio", "voice"):
+        if msg_type in ("audio", "voice") or wants_voice(text):
             try:
                 send_voice(sender, bsuid, reply)
             except Exception as e:
