@@ -1,5 +1,4 @@
 import os
-import json
 import time
 import base64
 import threading
@@ -28,68 +27,11 @@ def verify():
     return "Error", 403
 
 def download_media(media_id):
-    headers = {"Authorization": f"Bearer {WHATSAPP_TOKEN}"}
-    r = requests.get(f"https://graph.facebook.com/v23.0/{media_id}", headers=headers, timeout=30)
+    headers = {"Authorization": "Bearer " + WHATSAPP_TOKEN}
+    r = requests.get("https://graph.facebook.com/v23.0/" + media_id, headers=headers, timeout=30)
     info = r.json()
     r2 = requests.get(info["url"], headers=headers, timeout=60)
     return base64.b64encode(r2.content).decode(), info.get("mime_type", "application/octet-stream")
 
-def send_text(sender, bsuid, body):
-    chunks = []
-    while len(body) > 3500:
-        cut = body.rfind("\n", 0, 3500)
-        if cut < 1000:
-            cut = body.rfind(" ", 0, 3500)
-        if cut < 1000:
-            cut = 3500
-        chunks.append(body[:cut].strip())
-        body = body[cut:].strip()
-    if body:
-        chunks.append(body)
-    for chunk in chunks:
-        payload = {"messaging_product": "whatsapp", "type": "text", "text": {"body": chunk}}
-        if sender:
-            payload["to"] = sender
-        else:
-            payload["recipient"] = bsuid
-        r2 = requests.post(
-            f"https://graph.facebook.com/v23.0/{PHONE_NUMBER_ID}/messages",
-            headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
-            json=payload,
-            timeout=30,
-        )
-        print("WHATSAPP SEND:", r2.status_code, r2.text[:300], flush=True)
-
-def process(msg):
-    start = time.time()
-    sender = msg.get("from")
-    bsuid = msg.get("from_user_id")
-    try:
-        if not sender and not bsuid:
-            return
-        user_key = sender or bsuid
-        msg_type = msg.get("type", "text")
-        parts = []
-        history_text = ""
-
-        if msg_type == "text":
-            text = msg.get("text", {}).get("body", "")
-            parts.append({"text": text})
-            history_text = text
-        elif msg_type in ("image", "audio", "voice", "document", "video"):
-            media = msg.get(msg_type, {})
-            caption = media.get("caption", "")
-            b64, mime = download_media(media["id"])
-            parts.append({"inline_data": {"mime_type": mime, "data": b64}})
-            prompt = caption or {
-                "image": "اوصف الصورة دي ورد عليها",
-                "audio": "اسمع الفويس ده ورد على اللي اتقال فيه",
-                "voice": "اسمع الفويس ده ورد على اللي اتقال فيه",
-                "document": "اقرا الملف ده ولخصه ورد عليه",
-                "video": "شوف الفيديو ده واوصفه ورد عليه",
-            }[msg_type]
-            parts.append({"text": prompt})
-            history_text = f"[{msg_type}] {prompt}"
-        else:
-            parts.append({"text": "المستخدم بعت حاجة مش مفهومة، اطلب منه يبعتها كتابة أو صورة أو فويس"})
-            history_text = f"
+def send_payload(sender, bsuid, payload):
+   
