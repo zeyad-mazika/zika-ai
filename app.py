@@ -4,6 +4,7 @@ import time
 import wave
 import base64
 import threading
+import subprocess
 import requests
 from flask import Flask, request
 
@@ -24,12 +25,7 @@ SYSTEM = """انت Zika AI، مساعد ذكاء اصطناعي على واتس�
 لو بعتلك صورة اوصفها ورد عليها، ولو فويس رد على اللي اتقال فيه."""
 
 HISTORY = {}
-
-MODELS = [
-    ("gemini-3.8-flash", "low"),
-    ("gemini-helium", "minimal"),
-]
-
+MODELS = [("gemini-3.8-flash", "low"), ("gemini-helium", "minimal")]
 IMAGE_MODELS = ["gemini-3.1-flash-image", "gemini-2.5-flash-image"]
 
 def ask_gemini(contents):
@@ -55,42 +51,31 @@ def send_payload(sender, bsuid, payload):
     elif bsuid:
         body["recipient"] = bsuid
     body.update(payload)
-    r = requests.post(
-        "https://graph.facebook.com/v23.0/" + PHONE_NUMBER_ID + "/messages",
+    r = requests.post("https://graph.facebook.com/v23.0/" + PHONE_NUMBER_ID + "/messages",
         headers={"Authorization": "Bearer " + WHATSAPP_TOKEN, "Content-Type": "application/json"},
-        json=body,
-        timeout=60,
-    )
+        json=body, timeout=60)
     print("SEND:", r.status_code, r.text[:300], flush=True)
     return r
 
 def send_text(sender, bsuid, text):
     for i in range(0, len(text), 4000):
-        chunk = text[i:i + 4000]
-        send_payload(sender, bsuid, {"type": "text", "text": {"body": chunk}})
+        send_payload(sender, bsuid, {"type": "text", "text": {"body": text[i:i + 4000]}})
 
 def upload_media(data_bytes, mime, filename):
-    up = requests.post(
-        "https://graph.facebook.com/v23.0/" + PHONE_NUMBER_ID + "/media",
+    up = requests.post("https://graph.facebook.com/v23.0/" + PHONE_NUMBER_ID + "/media",
         headers={"Authorization": "Bearer " + WHATSAPP_TOKEN},
         data={"messaging_product": "whatsapp", "type": mime},
-        files={"file": (filename, data_bytes, mime)},
-        timeout=60,
-    )
+        files={"file": (filename, data_bytes, mime)}, timeout=60)
     print("MEDIA UPLOAD:", up.status_code, up.text[:300], flush=True)
     return up.json()["id"]
 
 def download_media(media_id):
-    r = requests.get(
-        "https://graph.facebook.com/v23.0/" + media_id,
-        headers={"Authorization": "Bearer " + WHATSAPP_TOKEN},
-        timeout=60,
-    )
+    r = requests.get("https://graph.facebook.com/v23.0/" + media_id,
+        headers={"Authorization": "Bearer " + WHATSAPP_TOKEN}, timeout=60)
     print("MEDIA INFO:", r.status_code, r.text[:200], flush=True)
     info = r.json()
-    url = info["url"]
     mime = info.get("mime_type", "application/octet-stream").split(";")[0]
-    r2 = requests.get(url, headers={"Authorization": "Bearer " + WHATSAPP_TOKEN}, timeout=60)
+    r2 = requests.get(info["url"], headers={"Authorization": "Bearer " + WHATSAPP_TOKEN}, timeout=60)
     return base64.b64encode(r2.content).decode(), mime
 
 def pcm_to_wav(pcm_bytes, rate=24000):
@@ -102,14 +87,21 @@ def pcm_to_wav(pcm_bytes, rate=24000):
         wf.writeframes(pcm_bytes)
     return buf.getvalue()
 
+def wav_to_ogg(wav_bytes):
+    p = subprocess.run(
+        ["ffmpeg", "-y", "-i", "pipe:0", "-c:a", "libopus", "-b:a", "32k", "-f", "ogg", "pipe:1"],
+        input=wav_bytes, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+    print("FFMPEG:", p.returncode, p.stderr.decode()[-300:], flush=True)
+    if p.returncode != 0 or not p.stdout:
+        raise Exception("ffmpeg failed")
+    return p.stdout
+
 def send_voice(sender, bsuid, text):
     url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent"
     r = requests.post(url, params={"key": GEMINI_API_KEY}, json={
         "contents": [{"parts": [{"text": "قول النص ده بالعربي المصري زي ما هو بالظبط: " + text[:1000]}]}],
-        "generationConfig": {
-            "responseModalities": ["AUDIO"],
-            "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Puck"}}}
-        }
+        "generationConfig": {"responseModalities": ["AUDIO"],
+            "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Puck"}}}}
     }, timeout=60)
     print("TTS:", r.status_code, r.text[:200], flush=True)
     part = r.json()["candidates"][0]["content"]["parts"][0]
@@ -117,16 +109,19 @@ def send_voice(sender, bsuid, text):
     audio_bytes = base64.b64decode(inline["data"])
     mime = inline.get("mimeType") or inline.get("mime_type") or ""
     print("TTS MIME:", mime, flush=True)
-    if "wav" not in mime and "mpeg" not in mime and "ogg" not in mime:
-        rate = 24000
-        if "rate=" in mime:
-            try:
-                rate = int(mime.split("rate=")[1].split(";")[0])
-            except Exception:
-                pass
-        audio_bytes = pcm_to_wav(audio_bytes, rate)
-        mime = "audio/wav"
-    media_id = upload_media(audio_bytes, mime, "voice.wav")
+    if "mpeg" in mime or "ogg" in mime:
+        ogg_bytes, out_mime, name = audio_bytes, mime.split(";")[0], "voice.ogg"
+    else:
+        if "wav" not in mime:
+            rate = 24000
+            if "rate=" in mime:
+                try:
+                    rate = int(mime.split("rate=")[1].split(";")[0])
+                except Exception:
+                    pass
+            audio_bytes = pcm_to_wav(audio_bytes, rate)
+        ogg_bytes, out_mime, name = wav_to_ogg(audio_bytes), "audio/ogg", "voice.ogg"
+    media_id = upload_media(ogg_bytes, out_mime, name)
     send_payload(sender, bsuid, {"type": "audio", "audio": {"id": media_id, "voice": True}})
 
 def send_image(sender, bsuid, prompt):
@@ -139,8 +134,7 @@ def send_image(sender, bsuid, prompt):
         print("IMAGE:", model, r.status_code, r.text[:200], flush=True)
         if r.status_code != 200:
             continue
-        parts = r.json()["candidates"][0]["content"]["parts"]
-        for part in parts:
+        for part in r.json()["candidates"][0]["content"]["parts"]:
             inline = part.get("inlineData") or part.get("inline_data")
             if inline and inline.get("data"):
                 img_bytes = base64.b64decode(inline["data"])
@@ -151,12 +145,10 @@ def send_image(sender, bsuid, prompt):
     return False
 
 def wants_image(text):
-    words = ["ارسم", "اعمل صورة", "اعملي صورة", "ابعت صورة", "ابعتلي صورة", "صورة ل", "صوره ل", "ولد صورة", "تخيل صورة"]
-    return any(w in text for w in words)
+    return any(w in text for w in ["ارسم", "اعمل صورة", "اعملي صورة", "ابعت صورة", "ابعتلي صورة", "صورة ل", "صوره ل", "ولد صورة", "تخيل صورة"])
 
 def wants_voice(text):
-    words = ["اتكلم فويس", "رد فويس", "ابعت فويس", "كلمني فويس", "بصوتك", "فويس"]
-    return any(w in text for w in words)
+    return any(w in text for w in ["اتكلم فويس", "رد فويس", "ابعت فويس", "كلمني فويس", "بصوتك", "فويس"])
 
 def process(msg):
     start = time.time()
@@ -167,9 +159,7 @@ def process(msg):
             return
         user_key = sender or bsuid
         msg_type = msg.get("type", "text")
-        parts = []
-        history_text = ""
-        text = ""
+        parts, history_text, text = [], "", ""
         if msg_type == "text":
             text = msg.get("text", {}).get("body", "")
             parts.append({"text": text})
@@ -179,13 +169,9 @@ def process(msg):
             caption = media.get("caption", "")
             b64, mime = download_media(media["id"])
             parts.append({"inline_data": {"mime_type": mime, "data": b64}})
-            prompts = {
-                "image": "اوصف الصورة دي ورد عليها",
-                "audio": "اسمع الفويس ده ورد على اللي اتقال فيه",
-                "voice": "اسمع الفويس ده ورد على اللي اتقال فيه",
-                "document": "اقرا الملف ده ولخصه ورد عليه",
-                "video": "شوف الفيديو ده واوصفه ورد عليه",
-            }
+            prompts = {"image": "اوصف الصورة دي ورد عليها", "audio": "اسمع الفويس ده ورد على اللي اتقال فيه",
+                "voice": "اسمع الفويس ده ورد على اللي اتقال فيه", "document": "اقرا الملف ده ولخصه ورد عليه",
+                "video": "شوف الفيديو ده واوصفه ورد عليه"}
             prompt = caption or prompts[msg_type]
             parts.append({"text": prompt})
             history_text = "[" + msg_type + "] " + prompt
@@ -194,21 +180,14 @@ def process(msg):
             history_text = "[" + msg_type + "]"
         print("START:", msg_type, history_text[:50], flush=True)
         if msg_type == "text" and wants_image(text):
-            ok = send_image(sender, bsuid, text)
-            if not ok:
+            if not send_image(sender, bsuid, text):
                 send_text(sender, bsuid, "معلش، معرفتش اعمل الصورة دلوقتي، جرب تاني")
             print("TOTAL TIME:", round(time.time() - start, 1), flush=True)
             return
         history = HISTORY.get(user_key, [])
-        contents = history + [{"role": "user", "parts": parts}]
-        reply = ask_gemini(contents)
-        if not reply:
-            reply = "معلش، الرد وقع مني، ابعت تاني"
-        history = history + [
-            {"role": "user", "parts": [{"text": history_text}]},
-            {"role": "model", "parts": [{"text": reply}]}
-        ]
-        HISTORY[user_key] = history[-4:]
+        reply = ask_gemini(history + [{"role": "user", "parts": parts}]) or "معلش، الرد وقع مني، ابعت تاني"
+        HISTORY[user_key] = (history + [{"role": "user", "parts": [{"text": history_text}]},
+            {"role": "model", "parts": [{"text": reply}]}])[-4:]
         if msg_type in ("audio", "voice") or wants_voice(text):
             try:
                 send_voice(sender, bsuid, reply)
