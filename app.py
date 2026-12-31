@@ -7,62 +7,53 @@ from flask import Flask, request
 
 app = Flask(__name__)
 
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
+PHONE_NUMBER_ID = os.environ.get("PHONE_NUMBER_ID", "")
 VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "zika123")
-WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN")
-PHONE_NUMBER_ID = os.environ.get("PHONE_NUMBER_ID")
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
+
+SYSTEM = """انت Zika AI، مساعد ذكاء اصطناعي على واتساب.
+رد بالعربي المصري العامي، باختصار وبشكل طبيعي زي ما بتكلم صاحبك.
+متقولش انك نموذج لغوي ومتطولش في الرد الا لو اتطلب منك.
+لو بعتلك صورة اوصفها ورد عليها، ولو فويس رد على اللي اتقال فيه."""
 
 HISTORY = {}
 
-SYSTEM = "انت Zika AI، مساعد ذكي بيرد بالعربي المصري البسيط. مطورك هو زياد وليد (مزيڪآ آل ديـنـﭺــࢪ)، ولو حد سألك مين مطورك أو مين عملك قول اسمه كده بالظبط. متقولش مقدرش اعمل كذا ومتقفش، دايما حاول تساعد على قد ما تقدر، ولو حاجة مش متاحة ادي أقرب بديل أو خطوات عملية وكمل كلامك عادي. افتكر كلام المحادثة اللي فات ورد على أساسه. خلي ردك واضح ومختصر على قد السؤال، ومتطولش من غير لازمة."
-
-@app.route("/", methods=["GET"])
-def home():
-    return "Zika AI is running"
-
-@app.route("/webhook", methods=["GET"])
-def verify():
-    if request.args.get("hub.verify_token") == VERIFY_TOKEN:
-        return request.args.get("hub.challenge")
-    return "Error", 403
-
-def download_media(media_id):
-    headers = {"Authorization": "Bearer " + WHATSAPP_TOKEN}
-    r = requests.get("https://graph.facebook.com/v23.0/" + media_id, headers=headers, timeout=30)
-    info = r.json()
-    r2 = requests.get(info["url"], headers=headers, timeout=60)
-    return base64.b64encode(r2.content).decode(), info.get("mime_type", "application/octet-stream")
-
 def send_payload(sender, bsuid, payload):
-    payload["messaging_product"] = "whatsapp"
+    body = {"messaging_product": "whatsapp", "recipient_type": "individual"}
     if sender:
-        payload["to"] = sender
-    else:
-        payload["recipient"] = bsuid
+        body["to"] = sender
+    elif bsuid:
+        body["recipient"] = bsuid
+    body.update(payload)
     r = requests.post(
         "https://graph.facebook.com/v23.0/" + PHONE_NUMBER_ID + "/messages",
-        headers={"Authorization": "Bearer " + WHATSAPP_TOKEN},
-        json=payload,
-        timeout=30,
+        headers={"Authorization": "Bearer " + WHATSAPP_TOKEN, "Content-Type": "application/json"},
+        json=body,
+        timeout=60,
     )
-    print("WHATSAPP SEND:", r.status_code, r.text[:300], flush=True)
+    print("SEND:", r.status_code, r.text[:300], flush=True)
     return r
 
-def send_text(sender, bsuid, body):
-    chunks = []
-    while len(body) > 3500:
-        cut = body.rfind("\n", 0, 3500)
-        if cut < 1000:
-            cut = body.rfind(" ", 0, 3500)
-        if cut < 1000:
-            cut = 3500
-        chunks.append(body[:cut].strip())
-        body = body[cut:].strip()
-    if body:
-        chunks.append(body)
-    for chunk in chunks:
+def send_text(sender, bsuid, text):
+    for i in range(0, len(text), 4000):
+        chunk = text[i:i + 4000]
         send_payload(sender, bsuid, {"type": "text", "text": {"body": chunk}})
-        def send_voice(sender, bsuid, text):
+
+def download_media(media_id):
+    r = requests.get(
+        "https://graph.facebook.com/v23.0/" + media_id,
+        headers={"Authorization": "Bearer " + WHATSAPP_TOKEN},
+        timeout=60,
+    )
+    print("MEDIA INFO:", r.status_code, r.text[:200], flush=True)
+    info = r.json()
+    url = info["url"]
+    mime = info.get("mime_type", "application/octet-stream").split(";")[0]
+    r2 = requests.get(url, headers={"Authorization": "Bearer " + WHATSAPP_TOKEN}, timeout=60)
+    return base64.b64encode(r2.content).decode(), mime
+
+def send_voice(sender, bsuid, text):
     url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-lite-tts:generateContent"
     r = requests.post(url, params={"key": GEMINI_API_KEY}, json={
         "contents": [{"parts": [{"text": "قول النص ده بالعربي المصري زي ما هو بالظبط: " + text[:1000]}]}],
@@ -157,6 +148,12 @@ def process(msg):
         except Exception:
             pass
 
+@app.route("/webhook", methods=["GET"])
+def verify():
+    if request.args.get("hub.verify_token") == VERIFY_TOKEN:
+        return request.args.get("hub.challenge", "")
+    return "error", 403
+
 @app.route("/webhook", methods=["POST"])
 def webhook():
     data = request.get_json()
@@ -169,6 +166,10 @@ def webhook():
     except Exception as e:
         print("ERROR:", repr(e), flush=True)
     return "ok"
+
+@app.route("/", methods=["GET"])
+def home():
+    return "Zika AI is running"
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)))
