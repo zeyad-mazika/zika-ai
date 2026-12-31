@@ -32,11 +32,12 @@ def webhook():
             return "ok"
         msg = messages[0]
         sender = msg.get("from")
-        if not sender:
+        bsuid = msg.get("from_user_id")
+        if not sender and not bsuid:
             print("NO SENDER IN MSG:", msg, flush=True)
             return "ok"
         text = msg.get("text", {}).get("body", "")
-        print("FROM:", sender, "TEXT:", text, flush=True)
+        print("FROM:", sender, "BSUID:", bsuid, "TEXT:", text, flush=True)
         if not text:
             reply = "ابعتلي سؤال مكتوب وهرد عليك"
         else:
@@ -46,10 +47,15 @@ def webhook():
             }, timeout=30)
             print("GEMINI:", r.status_code, r.text[:500], flush=True)
             reply = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+        payload = {"messaging_product": "whatsapp", "type": "text", "text": {"body": reply[:4000]}}
+        if sender:
+            payload["to"] = sender
+        else:
+            payload["recipient"] = bsuid
         r2 = requests.post(
-            f"https://graph.facebook.com/v21.0/{PHONE_NUMBER_ID}/messages",
+            f"https://graph.facebook.com/v23.0/{PHONE_NUMBER_ID}/messages",
             headers={"Authorization": f"Bearer {WHATSAPP_TOKEN}"},
-            json={"messaging_product": "whatsapp", "to": sender, "type": "text", "text": {"body": reply[:4000]}},
+            json=payload,
             timeout=30,
         )
         print("WHATSAPP SEND:", r2.status_code, r2.text[:500], flush=True)
