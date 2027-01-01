@@ -171,7 +171,9 @@ def send_developer_photo(sender, bsuid):
         return False
 
 def wants_developer_photo(text):
-    return "المطور" in text and any(w in text for w in ["صورة", "صوره", "شكله", "شكل"])
+    if any(w in text for w in ["ابعتها تاني", "ابعتها", "فين الصوره", "فين الصورة", "الصوره فين", "الصورة فين"]):
+        return True
+    return ("مطور" in text or "زياد" in text) and any(w in text for w in ["صورة", "صوره", "شكله", "شكل", "ابعت"])
 
 def wants_image(text):
     return any(w in text for w in ["ارسم", "اعمل صورة", "اعملي صورة", "ابعت صورة", "ابعتلي صورة", "صورة ل", "صوره ل", "ولد صورة", "تخيل صورة"])
