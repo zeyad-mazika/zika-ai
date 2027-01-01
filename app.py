@@ -263,6 +263,37 @@ def process(msg):
         except Exception:
             pass
 
+ADHKAR = [
+    "سبحان الله وبحمده 🤲",
+    "لا إله إلا الله 🤲",
+    "الله أكبر 🤲",
+    "أستغفر الله العظيم وأتوب إليه 🤲",
+    "اللهم صل وسلم وبارك على سيدنا محمد ﷺ",
+    "لا حول ولا قوة إلا بالله 🤲",
+    "الحمد لله 🤲",
+    "سبحان الله وبحمده، سبحان الله العظيم 🤲",
+    "اللهم صل على محمد وعلى آل محمد ﷺ",
+    "لا إله إلا أنت سبحانك إني كنت من الظالمين 🤲",
+    "حسبي الله لا إله إلا هو، عليه توكلت وهو رب العرش العظيم 🤲",
+    "اللهم إنك عفو تحب العفو فاعف عنا 🤲",
+]
+
+def dhikr_loop():
+    while True:
+        now = time.time()
+        time.sleep(3600 - now % 3600)
+        text = "🤲 ذكر الساعة\n" + ADHKAR[int(time.time() // 3600) % len(ADHKAR)]
+        for user_key in list(HISTORY.keys()):
+            try:
+                if user_key.isdigit():
+                    send_text(user_key, None, text)
+                else:
+                    send_text(None, user_key, text)
+            except Exception as e:
+                print("DHIKR ERROR:", user_key, repr(e), flush=True)
+
+threading.Thread(target=dhikr_loop, daemon=True).start()
+
 @app.route("/webhook", methods=["GET"])
 def verify():
     if request.args.get("hub.verify_token") == VERIFY_TOKEN:
