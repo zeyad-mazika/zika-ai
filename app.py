@@ -1,5 +1,6 @@
 import os
 import time
+import json
 import random
 import base64
 import asyncio
@@ -15,19 +16,39 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
 PHONE_NUMBER_ID = os.environ.get("PHONE_NUMBER_ID", "")
 VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "zika123")
+MEMORY_FILE = "memory.json"
 
 SYSTEM = """انت Zika AI، صاحب المستخدم اللي بيكلمك على واتساب.
 المطور بتاعك هو: زياد وليد مزيڪآ آل ديـنـﭺــࢪ
 لو حد سألك مين عملك او مين المطور، قول اسمه بالظبط كده: زياد وليد مزيڪآ آل ديـنـﭺــࢪ
 انت تقدر تبعت فويس وتقدر تبعت صور وتقدر تفهم الصور والفويس، متقولش ابدا انك مبتعرفش.
-افتكر كل اللي اتقال في المحادثة وارجعله في كلامك، متنساش اسم المستخدم ولا اللي حكاهولك.
+المحادثة اللي جايالك دي كلها كلامكم اللي فات، افتكر كل كلمة فيها وارجعلها، متنساش الاسم ولا التفاصيل ولا اللي اتفقتوا عليه.
+لو سألك فاكر كذا، جاوب من المحادثة نفسها ومتقولش ان ذاكرتك ضعيفة.
 اتكلم عربي مصري عامي، خفيف الدم، هزارك طبيعي ومش متكلف، ورد على قد الكلام.
 لو بيهزر هزار معاه، ولو بيسأل جد جاوب جد بس بروح خفيفة.
 متكررش نفس الجمل، ومتقولش انك نموذج لغوي، ومتعملش قوائم ونقط الا لو اتطلبت.
 لو بعتلك صورة اوصفها ورد عليها، ولو فويس رد على اللي اتقال فيه."""
 
-HISTORY = {}
 MODELS = [("gemini-3.5-flash-lite", "minimal"), ("gemini-3.1-flash-lite", "minimal"), ("gemini-helium", "minimal")]
+LOCK = threading.Lock()
+
+def load_memory():
+    try:
+        with open(MEMORY_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+HISTORY = load_memory()
+print("MEMORY LOADED:", {k: len(v) for k, v in HISTORY.items()}, flush=True)
+
+def save_memory():
+    try:
+        with LOCK:
+            with open(MEMORY_FILE, "w", encoding="utf-8") as f:
+                json.dump(HISTORY, f, ensure_ascii=False)
+    except Exception as e:
+        print("MEMORY SAVE ERROR:", repr(e), flush=True)
 
 def ask_gemini(contents):
     for model, level in MODELS:
@@ -37,7 +58,7 @@ def ask_gemini(contents):
                 "system_instruction": {"parts": [{"text": SYSTEM}]},
                 "contents": contents,
                 "generationConfig": {"maxOutputTokens": 1000, "temperature": 0.95, "thinkingConfig": {"thinkingLevel": level}}
-            }, timeout=30)
+            }, timeout=60)
             print("GEMINI:", model, r.status_code, r.text[:200], flush=True)
             if r.status_code == 200:
                 candidate = r.json()["candidates"][0]
@@ -120,6 +141,14 @@ def wants_image(text):
 def wants_voice(text):
     return any(w in text for w in ["اتكلم فويس", "رد فويس", "ابعت فويس", "كلمني فويس", "بصوتك", "فويس"])
 
+def remember(user_key, user_text, reply):
+    history = HISTORY.get(user_key, [])
+    history = (history + [{"role": "user", "parts": [{"text": user_text}]},
+        {"role": "model", "parts": [{"text": reply}]}])[-200:]
+    HISTORY[user_key] = history
+    save_memory()
+    print("MEMORY SIZE:", user_key, len(history), flush=True)
+
 def process(msg):
     start = time.time()
     sender = msg.get("from")
@@ -151,14 +180,15 @@ def process(msg):
         print("START:", msg_type, history_text[:50], flush=True)
         if msg_type == "text" and wants_image(text):
             send_text(sender, bsuid, "ثانية واحدة، برسمها دلوقتي 🎨")
-            if not send_image(sender, bsuid, text):
+            if send_image(sender, bsuid, text):
+                remember(user_key, text, "[بعت صورة: " + text + "]")
+            else:
                 send_text(sender, bsuid, "معلش، معرفتش اعمل الصورة دلوقتي، جرب تاني")
             print("TOTAL TIME:", round(time.time() - start, 1), flush=True)
             return
         history = HISTORY.get(user_key, [])
         reply = ask_gemini(history + [{"role": "user", "parts": parts}]) or "معلش، الرد وقع مني، ابعت تاني"
-        HISTORY[user_key] = (history + [{"role": "user", "parts": [{"text": history_text}]},
-            {"role": "model", "parts": [{"text": reply}]}])[-20:]
+        remember(user_key, history_text, reply)
         if msg_type in ("audio", "voice") or wants_voice(text):
             try:
                 send_voice(sender, bsuid, reply)
