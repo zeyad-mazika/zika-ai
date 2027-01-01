@@ -16,6 +16,7 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
 PHONE_NUMBER_ID = os.environ.get("PHONE_NUMBER_ID", "")
 VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "zika123")
+ADMIN_KEY = os.environ.get("ADMIN_KEY", "")
 MEMORY_FILE = os.environ.get("MEMORY_FILE", "/data/memory.json")
 
 SYSTEM = """انت Zika AI، صاحب المستخدم اللي بيكلمك على واتساب.
@@ -227,7 +228,7 @@ def process(msg):
             parts.insert(0, {"text": note})
             history_text = note + " | رده: " + history_text
         MSG_TEXT[message_id] = history_text
-        print("START:", msg_type, history_text[:50], flush=True)
+        print("START:", user_key, msg_type, history_text[:50], flush=True)
         if msg_type == "text" and wants_developer_photo(text):
             react(sender, bsuid, message_id, "😎")
             if not send_developer_photo(sender, bsuid):
@@ -280,6 +281,22 @@ def webhook():
     except Exception as e:
         print("ERROR:", repr(e), flush=True)
     return "ok"
+
+@app.route("/chats", methods=["GET"])
+def chats():
+    if not ADMIN_KEY or request.args.get("key") != ADMIN_KEY:
+        return "error", 403
+    lines = []
+    for user_key, history in HISTORY.items():
+        lines.append("===== " + user_key + " =====")
+        for item in history:
+            who = "المستخدم" if item["role"] == "user" else "Zika"
+            text = "".join(p.get("text", "") for p in item["parts"])
+            lines.append(who + ": " + text)
+        lines.append("")
+    if not lines:
+        lines = ["لسه مفيش شاتات محفوظة"]
+    return "<pre dir='rtl' style='font-size:18px;white-space:pre-wrap'>" + "\n".join(lines) + "</pre>"
 
 @app.route("/", methods=["GET"])
 def home():
