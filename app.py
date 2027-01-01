@@ -1,8 +1,10 @@
 import os
 import time
+import random
 import base64
 import asyncio
 import threading
+import urllib.parse
 import requests
 import edge_tts
 from flask import Flask, request
@@ -25,7 +27,6 @@ SYSTEM = """انت Zika AI، مساعد ذكاء اصطناعي على واتس�
 
 HISTORY = {}
 MODELS = [("gemini-3.5-flash-lite", "minimal"), ("gemini-3.1-flash-lite", "minimal"), ("gemini-helium", "minimal")]
-IMAGE_MODELS = ["gemini-3.1-flash-lite-image", "gemini-3.1-flash-image", "gemini-2.5-flash-image"]
 
 def ask_gemini(contents):
     for model, level in MODELS:
@@ -95,26 +96,21 @@ def send_voice(sender, bsuid, text):
     send_payload(sender, bsuid, {"type": "audio", "audio": {"id": media_id}})
 
 def send_image(sender, bsuid, prompt):
-    for model in IMAGE_MODELS:
+    english = ask_gemini([{"role": "user", "parts": [{"text": "Translate this image request to a short English image prompt only, no explanation: " + prompt}]}]) or prompt
+    print("IMAGE PROMPT:", english, flush=True)
+    for attempt in range(2):
         try:
-            url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent"
-            r = requests.post(url, params={"key": GEMINI_API_KEY}, json={
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]}
-            }, timeout=180)
-            print("IMAGE:", model, r.status_code, r.text[:300], flush=True)
-            if r.status_code != 200:
-                continue
-            for part in r.json()["candidates"][0]["content"]["parts"]:
-                inline = part.get("inlineData") or part.get("inline_data")
-                if inline and inline.get("data"):
-                    img_bytes = base64.b64decode(inline["data"])
-                    mime = inline.get("mimeType") or inline.get("mime_type") or "image/png"
-                    media_id = upload_media(img_bytes, mime, "image.png")
-                    send_payload(sender, bsuid, {"type": "image", "image": {"id": media_id}})
-                    return True
+            url = "https://image.pollinations.ai/prompt/" + urllib.parse.quote(english)
+            r = requests.get(url, params={"width": 768, "height": 768, "seed": random.randint(1, 999999)},
+                headers={"User-Agent": "Mozilla/5.0"}, timeout=120)
+            print("IMAGE:", r.status_code, r.headers.get("content-type"), len(r.content), flush=True)
+            if r.status_code == 200 and r.headers.get("content-type", "").startswith("image"):
+                media_id = upload_media(r.content, "image/jpeg", "image.jpg")
+                send_payload(sender, bsuid, {"type": "image", "image": {"id": media_id}})
+                return True
         except Exception as e:
-            print("IMAGE ERROR:", model, repr(e), flush=True)
+            print("IMAGE ERROR:", repr(e), flush=True)
+        time.sleep(5)
     return False
 
 def wants_image(text):
