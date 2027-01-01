@@ -25,22 +25,25 @@ SYSTEM = """انت Zika AI، مساعد ذكاء اصطناعي على واتس�
 
 HISTORY = {}
 MODELS = [("gemini-3.8-flash", "low"), ("gemini-helium", "minimal")]
-IMAGE_MODELS = ["gemini-3.1-flash-image", "gemini-2.5-flash-image"]
+IMAGE_MODELS = ["gemini-3.1-flash-lite-image", "gemini-3.1-flash-image", "gemini-2.5-flash-image"]
 
 def ask_gemini(contents):
     for model, level in MODELS:
-        url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent"
-        r = requests.post(url, params={"key": GEMINI_API_KEY}, json={
-            "system_instruction": {"parts": [{"text": SYSTEM}]},
-            "contents": contents,
-            "generationConfig": {"maxOutputTokens": 800, "temperature": 0.7, "thinkingConfig": {"thinkingLevel": level}}
-        }, timeout=60)
-        print("GEMINI:", model, r.status_code, r.text[:200], flush=True)
-        if r.status_code == 200:
-            candidate = r.json()["candidates"][0]
-            reply = "".join(p.get("text", "") for p in candidate["content"]["parts"]).strip()
-            if reply:
-                return reply
+        try:
+            url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent"
+            r = requests.post(url, params={"key": GEMINI_API_KEY}, json={
+                "system_instruction": {"parts": [{"text": SYSTEM}]},
+                "contents": contents,
+                "generationConfig": {"maxOutputTokens": 800, "temperature": 0.7, "thinkingConfig": {"thinkingLevel": level}}
+            }, timeout=90)
+            print("GEMINI:", model, r.status_code, r.text[:200], flush=True)
+            if r.status_code == 200:
+                candidate = r.json()["candidates"][0]
+                reply = "".join(p.get("text", "") for p in candidate["content"]["parts"]).strip()
+                if reply:
+                    return reply
+        except Exception as e:
+            print("GEMINI ERROR:", model, repr(e), flush=True)
     return ""
 
 def send_payload(sender, bsuid, payload):
@@ -93,22 +96,25 @@ def send_voice(sender, bsuid, text):
 
 def send_image(sender, bsuid, prompt):
     for model in IMAGE_MODELS:
-        url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent"
-        r = requests.post(url, params={"key": GEMINI_API_KEY}, json={
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]}
-        }, timeout=120)
-        print("IMAGE:", model, r.status_code, r.text[:200], flush=True)
-        if r.status_code != 200:
-            continue
-        for part in r.json()["candidates"][0]["content"]["parts"]:
-            inline = part.get("inlineData") or part.get("inline_data")
-            if inline and inline.get("data"):
-                img_bytes = base64.b64decode(inline["data"])
-                mime = inline.get("mimeType") or inline.get("mime_type") or "image/png"
-                media_id = upload_media(img_bytes, mime, "image.png")
-                send_payload(sender, bsuid, {"type": "image", "image": {"id": media_id}})
-                return True
+        try:
+            url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent"
+            r = requests.post(url, params={"key": GEMINI_API_KEY}, json={
+                "contents": [{"parts": [{"text": prompt}]}],
+                "generationConfig": {"responseModalities": ["TEXT", "IMAGE"]}
+            }, timeout=180)
+            print("IMAGE:", model, r.status_code, r.text[:300], flush=True)
+            if r.status_code != 200:
+                continue
+            for part in r.json()["candidates"][0]["content"]["parts"]:
+                inline = part.get("inlineData") or part.get("inline_data")
+                if inline and inline.get("data"):
+                    img_bytes = base64.b64decode(inline["data"])
+                    mime = inline.get("mimeType") or inline.get("mime_type") or "image/png"
+                    media_id = upload_media(img_bytes, mime, "image.png")
+                    send_payload(sender, bsuid, {"type": "image", "image": {"id": media_id}})
+                    return True
+        except Exception as e:
+            print("IMAGE ERROR:", model, repr(e), flush=True)
     return False
 
 def wants_image(text):
@@ -147,6 +153,7 @@ def process(msg):
             history_text = "[" + msg_type + "]"
         print("START:", msg_type, history_text[:50], flush=True)
         if msg_type == "text" and wants_image(text):
+            send_text(sender, bsuid, "ثانية واحدة، برسمها دلوقتي 🎨")
             if not send_image(sender, bsuid, text):
                 send_text(sender, bsuid, "معلش، معرفتش اعمل الصورة دلوقتي، جرب تاني")
             print("TOTAL TIME:", round(time.time() - start, 1), flush=True)
