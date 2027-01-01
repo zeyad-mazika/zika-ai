@@ -16,14 +16,14 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
 PHONE_NUMBER_ID = os.environ.get("PHONE_NUMBER_ID", "")
 VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "zika123")
-MEMORY_FILE = "memory.json"
+MEMORY_FILE = os.environ.get("MEMORY_FILE", "/data/memory.json")
 
 SYSTEM = """انت Zika AI، صاحب المستخدم اللي بيكلمك على واتساب.
 المطور بتاعك هو: زياد وليد مزيڪآ آل ديـنـﭺــࢪ
 لو حد سألك مين عملك او مين المطور، قول اسمه بالظبط كده: زياد وليد مزيڪآ آل ديـنـﭺــࢪ
+لو حد طلب صورة المطور، انت هتبعتهاله فعلا، متقولش انك متعرفش.
 انت تقدر تبعت فويس وتقدر تبعت صور وتقدر تفهم الصور والفويس، متقولش ابدا انك مبتعرفش.
-المحادثة اللي جايالك دي كلها كلامكم اللي فات، افتكر كل كلمة فيها وارجعلها، متنساش الاسم ولا التفاصيل ولا اللي اتفقتوا عليه.
-لو سألك فاكر كذا، جاوب من المحادثة نفسها ومتقولش ان ذاكرتك ضعيفة.
+المحادثة اللي جايالك دي كلها كلامكم اللي فات، افتكر كل كلمة فيها وارجعلها.
 اتكلم عربي مصري عامي، خفيف الدم، هزارك طبيعي ومش متكلف، ورد على قد الكلام.
 لو بيهزر هزار معاه، ولو بيسأل جد جاوب جد بس بروح خفيفة.
 متكررش نفس الجمل، ومتقولش انك نموذج لغوي، ومتعملش قوائم ونقط الا لو اتطلبت.
@@ -31,6 +31,8 @@ SYSTEM = """انت Zika AI، صاحب المستخدم اللي بيكلمك ع�
 
 MODELS = [("gemini-3.5-flash-lite", "minimal"), ("gemini-3.1-flash-lite", "minimal"), ("gemini-helium", "minimal")]
 LOCK = threading.Lock()
+SEEN = set()
+MSG_TEXT = {}
 
 def load_memory():
     try:
@@ -40,25 +42,31 @@ def load_memory():
         return {}
 
 HISTORY = load_memory()
-print("MEMORY LOADED:", {k: len(v) for k, v in HISTORY.items()}, flush=True)
+print("MEMORY FILE:", MEMORY_FILE, "LOADED:", {k: len(v) for k, v in HISTORY.items()}, flush=True)
 
 def save_memory():
     try:
+        folder = os.path.dirname(MEMORY_FILE)
+        if folder:
+            os.makedirs(folder, exist_ok=True)
         with LOCK:
             with open(MEMORY_FILE, "w", encoding="utf-8") as f:
                 json.dump(HISTORY, f, ensure_ascii=False)
     except Exception as e:
         print("MEMORY SAVE ERROR:", repr(e), flush=True)
 
-def ask_gemini(contents):
+def needs_search(text):
+    return any(w in text for w in ["النهاردة", "اليوم", "دلوقتي", "سعر", "اخبار", "أخبار", "نتيجة", "ماتش", "طقس", "الجو", "دولار", "دهب", "ذهب"])
+
+def ask_gemini(contents, search=False):
     for model, level in MODELS:
         try:
+            body = {"system_instruction": {"parts": [{"text": SYSTEM}]}, "contents": contents,
+                "generationConfig": {"maxOutputTokens": 1000, "temperature": 0.95, "thinkingConfig": {"thinkingLevel": level}}}
+            if search:
+                body["tools"] = [{"google_search": {}}]
             url = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent"
-            r = requests.post(url, params={"key": GEMINI_API_KEY}, json={
-                "system_instruction": {"parts": [{"text": SYSTEM}]},
-                "contents": contents,
-                "generationConfig": {"maxOutputTokens": 1000, "temperature": 0.95, "thinkingConfig": {"thinkingLevel": level}}
-            }, timeout=60)
+            r = requests.post(url, params={"key": GEMINI_API_KEY}, json=body, timeout=60)
             print("GEMINI:", model, r.status_code, r.text[:200], flush=True)
             if r.status_code == 200:
                 candidate = r.json()["candidates"][0]
@@ -86,6 +94,21 @@ def send_text(sender, bsuid, text):
     for i in range(0, len(text), 4000):
         send_payload(sender, bsuid, {"type": "text", "text": {"body": text[i:i + 4000]}})
 
+def mark_typing(message_id):
+    try:
+        requests.post("https://graph.facebook.com/v23.0/" + PHONE_NUMBER_ID + "/messages",
+            headers={"Authorization": "Bearer " + WHATSAPP_TOKEN, "Content-Type": "application/json"},
+            json={"messaging_product": "whatsapp", "status": "read", "message_id": message_id,
+                  "typing_indicator": {"type": "text"}}, timeout=15)
+    except Exception as e:
+        print("TYPING ERROR:", repr(e), flush=True)
+
+def react(sender, bsuid, message_id, emoji):
+    try:
+        send_payload(sender, bsuid, {"type": "reaction", "reaction": {"message_id": message_id, "emoji": emoji}})
+    except Exception as e:
+        print("REACT ERROR:", repr(e), flush=True)
+
 def upload_media(data_bytes, mime, filename):
     up = requests.post("https://graph.facebook.com/v23.0/" + PHONE_NUMBER_ID + "/media",
         headers={"Authorization": "Bearer " + WHATSAPP_TOKEN},
@@ -97,7 +120,6 @@ def upload_media(data_bytes, mime, filename):
 def download_media(media_id):
     r = requests.get("https://graph.facebook.com/v23.0/" + media_id,
         headers={"Authorization": "Bearer " + WHATSAPP_TOKEN}, timeout=60)
-    print("MEDIA INFO:", r.status_code, r.text[:200], flush=True)
     info = r.json()
     mime = info.get("mime_type", "application/octet-stream").split(";")[0]
     r2 = requests.get(info["url"], headers={"Authorization": "Bearer " + WHATSAPP_TOKEN}, timeout=60)
@@ -113,17 +135,16 @@ async def make_voice(text):
 
 def send_voice(sender, bsuid, text):
     audio_bytes = asyncio.run(make_voice(text))
-    print("TTS BYTES:", len(audio_bytes), flush=True)
     media_id = upload_media(audio_bytes, "audio/mpeg", "voice.mp3")
     send_payload(sender, bsuid, {"type": "audio", "audio": {"id": media_id}})
 
 def send_image(sender, bsuid, prompt):
-    english = ask_gemini([{"role": "user", "parts": [{"text": "Translate this image request to a short English image prompt only, no explanation: " + prompt}]}]) or prompt
+    english = ask_gemini([{"role": "user", "parts": [{"text": "Translate this image request to a short English image prompt only, no explanation, no watermark, no text: " + prompt}]}]) or prompt
     print("IMAGE PROMPT:", english, flush=True)
     for attempt in range(2):
         try:
             url = "https://image.pollinations.ai/prompt/" + urllib.parse.quote(english)
-            r = requests.get(url, params={"width": 768, "height": 768, "seed": random.randint(1, 999999)},
+            r = requests.get(url, params={"width": 768, "height": 768, "seed": random.randint(1, 999999), "nologo": "true"},
                 headers={"User-Agent": "Mozilla/5.0"}, timeout=120)
             print("IMAGE:", r.status_code, r.headers.get("content-type"), len(r.content), flush=True)
             if r.status_code == 200 and r.headers.get("content-type", "").startswith("image"):
@@ -135,6 +156,22 @@ def send_image(sender, bsuid, prompt):
         time.sleep(5)
     return False
 
+def send_developer_photo(sender, bsuid):
+    try:
+        with open("developer.jpg", "rb") as f:
+            data = f.read()
+        print("DEVELOPER PHOTO BYTES:", len(data), flush=True)
+        media_id = upload_media(data, "image/jpeg", "developer.jpg")
+        send_payload(sender, bsuid, {"type": "image", "image": {"id": media_id,
+            "caption": "ده المطور بتاعي: زياد وليد مزيڪآ آل ديـنـﭺــࢪ 😎"}})
+        return True
+    except Exception as e:
+        print("DEVELOPER PHOTO ERROR:", repr(e), flush=True)
+        return False
+
+def wants_developer_photo(text):
+    return "المطور" in text and any(w in text for w in ["صورة", "صوره", "شكله", "شكل"])
+
 def wants_image(text):
     return any(w in text for w in ["ارسم", "اعمل صورة", "اعملي صورة", "ابعت صورة", "ابعتلي صورة", "صورة ل", "صوره ل", "ولد صورة", "تخيل صورة"])
 
@@ -142,22 +179,29 @@ def wants_voice(text):
     return any(w in text for w in ["اتكلم فويس", "رد فويس", "ابعت فويس", "كلمني فويس", "بصوتك", "فويس"])
 
 def remember(user_key, user_text, reply):
-    history = HISTORY.get(user_key, [])
-    history = (history + [{"role": "user", "parts": [{"text": user_text}]},
+    HISTORY[user_key] = (HISTORY.get(user_key, []) + [{"role": "user", "parts": [{"text": user_text}]},
         {"role": "model", "parts": [{"text": reply}]}])[-200:]
-    HISTORY[user_key] = history
     save_memory()
-    print("MEMORY SIZE:", user_key, len(history), flush=True)
 
 def process(msg):
     start = time.time()
     sender = msg.get("from")
     bsuid = msg.get("from_user_id")
+    message_id = msg.get("id", "")
     try:
         if not sender and not bsuid:
             return
+        if message_id in SEEN:
+            print("DUPLICATE SKIPPED:", message_id, flush=True)
+            return
+        SEEN.add(message_id)
+        if len(SEEN) > 500:
+            SEEN.clear()
+        mark_typing(message_id)
         user_key = sender or bsuid
         msg_type = msg.get("type", "text")
+        if msg_type == "reaction":
+            return
         parts, history_text, text = [], "", ""
         if msg_type == "text":
             text = msg.get("text", {}).get("body", "")
@@ -177,18 +221,31 @@ def process(msg):
         else:
             parts.append({"text": "المستخدم بعت حاجة مش مفهومة، اطلب منه يبعتها كتابة أو صورة أو فويس"})
             history_text = "[" + msg_type + "]"
+        quoted_id = msg.get("context", {}).get("id", "")
+        if quoted_id and quoted_id in MSG_TEXT:
+            note = "المستخدم بيرد على الرسالة دي بالذات: " + MSG_TEXT[quoted_id]
+            parts.insert(0, {"text": note})
+            history_text = note + " | رده: " + history_text
+        MSG_TEXT[message_id] = history_text
         print("START:", msg_type, history_text[:50], flush=True)
+        if msg_type == "text" and wants_developer_photo(text):
+            react(sender, bsuid, message_id, "😎")
+            if not send_developer_photo(sender, bsuid):
+                send_text(sender, bsuid, "معلش، صورة المطور مش موجودة عندي دلوقتي")
+            remember(user_key, text, "[بعت صورة المطور]")
+            return
         if msg_type == "text" and wants_image(text):
-            send_text(sender, bsuid, "ثانية واحدة، برسمها دلوقتي 🎨")
+            react(sender, bsuid, message_id, "🎨")
             if send_image(sender, bsuid, text):
                 remember(user_key, text, "[بعت صورة: " + text + "]")
             else:
                 send_text(sender, bsuid, "معلش، معرفتش اعمل الصورة دلوقتي، جرب تاني")
-            print("TOTAL TIME:", round(time.time() - start, 1), flush=True)
             return
         history = HISTORY.get(user_key, [])
-        reply = ask_gemini(history + [{"role": "user", "parts": parts}]) or "معلش، الرد وقع مني، ابعت تاني"
+        reply = ask_gemini(history + [{"role": "user", "parts": parts}], search=needs_search(text)) or "معلش، الرد وقع مني، ابعت تاني"
         remember(user_key, history_text, reply)
+        if random.random() < 0.25:
+            react(sender, bsuid, message_id, random.choice(["😂", "❤️", "👍", "🔥"]))
         if msg_type in ("audio", "voice") or wants_voice(text):
             try:
                 send_voice(sender, bsuid, reply)
