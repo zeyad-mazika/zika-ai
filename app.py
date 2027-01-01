@@ -24,7 +24,7 @@ SYSTEM = """انت Zika AI، مساعد ذكاء اصطناعي على واتس�
 لو بعتلك صورة اوصفها ورد عليها، ولو فويس رد على اللي اتقال فيه."""
 
 HISTORY = {}
-MODELS = [("gemini-3.8-flash", "low"), ("gemini-helium", "minimal")]
+MODELS = [("gemini-3.5-flash-lite", "minimal"), ("gemini-3.1-flash-lite", "minimal"), ("gemini-helium", "minimal")]
 IMAGE_MODELS = ["gemini-3.1-flash-lite-image", "gemini-3.1-flash-image", "gemini-2.5-flash-image"]
 
 def ask_gemini(contents):
@@ -35,7 +35,7 @@ def ask_gemini(contents):
                 "system_instruction": {"parts": [{"text": SYSTEM}]},
                 "contents": contents,
                 "generationConfig": {"maxOutputTokens": 800, "temperature": 0.7, "thinkingConfig": {"thinkingLevel": level}}
-            }, timeout=90)
+            }, timeout=30)
             print("GEMINI:", model, r.status_code, r.text[:200], flush=True)
             if r.status_code == 200:
                 candidate = r.json()["candidates"][0]
