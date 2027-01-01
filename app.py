@@ -16,13 +16,14 @@ WHATSAPP_TOKEN = os.environ.get("WHATSAPP_TOKEN", "")
 PHONE_NUMBER_ID = os.environ.get("PHONE_NUMBER_ID", "")
 VERIFY_TOKEN = os.environ.get("VERIFY_TOKEN", "zika123")
 
-SYSTEM = """انت Zika AI، مساعد ذكاء اصطناعي على واتساب.
+SYSTEM = """انت Zika AI، صاحب المستخدم اللي بيكلمك على واتساب.
 المطور بتاعك هو: زياد وليد مزيڪآ آل ديـنـﭺــࢪ
 لو حد سألك مين عملك او مين المطور، قول اسمه بالظبط كده: زياد وليد مزيڪآ آل ديـنـﭺــࢪ
 انت تقدر تبعت فويس وتقدر تبعت صور وتقدر تفهم الصور والفويس، متقولش ابدا انك مبتعرفش.
-رد بالعربي المصري العامي، باختصار وبشكل طبيعي زي ما بتكلم صاحبك.
-ردك ميزيدش عن 3 سطور الا لو اتطلب منك شرح.
-متقولش انك نموذج لغوي.
+افتكر كل اللي اتقال في المحادثة وارجعله في كلامك، متنساش اسم المستخدم ولا اللي حكاهولك.
+اتكلم عربي مصري عامي، خفيف الدم، هزارك طبيعي ومش متكلف، ورد على قد الكلام.
+لو بيهزر هزار معاه، ولو بيسأل جد جاوب جد بس بروح خفيفة.
+متكررش نفس الجمل، ومتقولش انك نموذج لغوي، ومتعملش قوائم ونقط الا لو اتطلبت.
 لو بعتلك صورة اوصفها ورد عليها، ولو فويس رد على اللي اتقال فيه."""
 
 HISTORY = {}
@@ -35,7 +36,7 @@ def ask_gemini(contents):
             r = requests.post(url, params={"key": GEMINI_API_KEY}, json={
                 "system_instruction": {"parts": [{"text": SYSTEM}]},
                 "contents": contents,
-                "generationConfig": {"maxOutputTokens": 800, "temperature": 0.7, "thinkingConfig": {"thinkingLevel": level}}
+                "generationConfig": {"maxOutputTokens": 1000, "temperature": 0.95, "thinkingConfig": {"thinkingLevel": level}}
             }, timeout=30)
             print("GEMINI:", model, r.status_code, r.text[:200], flush=True)
             if r.status_code == 200:
@@ -157,7 +158,7 @@ def process(msg):
         history = HISTORY.get(user_key, [])
         reply = ask_gemini(history + [{"role": "user", "parts": parts}]) or "معلش، الرد وقع مني، ابعت تاني"
         HISTORY[user_key] = (history + [{"role": "user", "parts": [{"text": history_text}]},
-            {"role": "model", "parts": [{"text": reply}]}])[-4:]
+            {"role": "model", "parts": [{"text": reply}]}])[-20:]
         if msg_type in ("audio", "voice") or wants_voice(text):
             try:
                 send_voice(sender, bsuid, reply)
