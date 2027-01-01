@@ -159,7 +159,7 @@ def send_image(sender, bsuid, prompt):
 
 def send_developer_photo(sender, bsuid):
     try:
-        with open("developer.jpg", "rb") as f:
+        with open("IMG-20270101-WA5427.jpg", "rb") as f:
             data = f.read()
         print("DEVELOPER PHOTO BYTES:", len(data), flush=True)
         media_id = upload_media(data, "image/jpeg", "developer.jpg")
